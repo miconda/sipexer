@@ -3014,9 +3014,10 @@ func SIPExerSessionWaitAndRead(seDlg *SIPExerDialog) int {
 
 func SIPExerParseContentLength(header string) int {
 	for _, line := range strings.Split(header, "\r\n") {
-		l := strings.TrimSpace(line)
-		if len(l) >= 15 && strings.EqualFold(l[0:15], "Content-Length:") {
-			cl, err := strconv.Atoi(strings.TrimSpace(l[15:]))
+		name, value, ok := strings.Cut(line, ":")
+		name = strings.TrimSpace(name)
+		if ok && (strings.EqualFold(name, "Content-Length") || strings.EqualFold(name, "l")) {
+			cl, err := strconv.Atoi(strings.TrimSpace(value))
 			if err == nil && cl >= 0 {
 				return cl
 			}
