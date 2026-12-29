@@ -1040,6 +1040,33 @@ func TestDialogReadStreamConnHandlesChunked183WithBody(t *testing.T) {
 	})
 }
 
+func TestDialogReadStreamConnCompactContentLength(t *testing.T) {
+	withCleanState(t, func() {
+		for _, header := range []string{"l: 4", "L: 4", "l \t: \t4", "Content-Length \t: 4", "content-length: 4"} {
+			t.Run(header, func(t *testing.T) {
+				first := "SIP/2.0 200 OK\r\n" + header + "\r\n\r\nbody"
+				second := "SIP/2.0 100 Trying\r\nl: 0\r\n\r\n"
+				// The header arrives before the body, which must not be
+				// mistaken for the start of the following SIP message.
+				split := len(first) - len("body")
+				reader := &chunkReader{chunks: []string{first[:split], first[split:] + second}}
+				dlg := &SIPExerDialog{}
+				for i, want := range []string{first, second} {
+					if ret := SIPExerDialogReadStreamConn(dlg, reader, SIPExerErrTCPRead); ret != SIPExerRetOK {
+						t.Fatalf("message %d: read failed: %d", i, ret)
+					}
+					if got := string(dlg.RecvBuf[:dlg.RecvN]); got != want {
+						t.Fatalf("message %d: got %q, want %q", i, got, want)
+					}
+				}
+				if dlg.RecvRest != "" {
+					t.Fatalf("unexpected remaining data: %q", dlg.RecvRest)
+				}
+			})
+		}
+	})
+}
+
 func TestDialogReadStreamConnRejectsHugeContentLength(t *testing.T) {
 	withCleanState(t, func() {
 		msg := "SIP/2.0 200 OK\r\nVia: SIP/2.0/TCP host;branch=z9hG4bK1\r\nFrom: <sip:a@example.com>;tag=1\r\nTo: <sip:b@example.com>;tag=2\r\nCall-ID: c1\r\nCSeq: 1 OPTIONS\r\nContent-Length: 9223372036854775807\r\n\r\nbody"
