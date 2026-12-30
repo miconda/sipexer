@@ -3079,19 +3079,20 @@ func SIPExerDialogReadStreamConn(seDlg *SIPExerDialog, conn io.Reader, protoErr 
 	for {
 		readBuf := make([]byte, cliops.buffersize)
 		n, err := conn.Read(readBuf)
+		// Readers may return data and an error together, including the final
+		// complete response with EOF. Consume those bytes before the error.
+		if n > 0 {
+			seDlg.RecvRest += string(readBuf[:n])
+			if msg, rest, ok := SIPExerExtractNextSIPMessage(seDlg.RecvRest); ok {
+				seDlg.RecvRest = rest
+				seDlg.RecvBuf = []byte(msg)
+				seDlg.RecvN = len(msg)
+				return SIPExerRetOK
+			}
+		}
 		if err != nil {
 			SIPExerPrintf(SIPExerLogError, "not receiving after %dms (bytes %d - %v)\n", cliops.timeout, n, err)
 			return protoErr
-		}
-		if n <= 0 {
-			continue
-		}
-		seDlg.RecvRest += string(readBuf[:n])
-		if msg, rest, ok := SIPExerExtractNextSIPMessage(seDlg.RecvRest); ok {
-			seDlg.RecvRest = rest
-			seDlg.RecvBuf = []byte(msg)
-			seDlg.RecvN = len(msg)
-			return SIPExerRetOK
 		}
 	}
 }
