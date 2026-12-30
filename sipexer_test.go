@@ -1067,6 +1067,62 @@ func TestDialogReadStreamConnCompactContentLength(t *testing.T) {
 	})
 }
 
+// eofDataReader returns EOF alongside the final bytes, as io.Reader permits.
+type eofDataReader struct {
+	*strings.Reader
+}
+
+func (r eofDataReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if r.Len() == 0 {
+		err = io.EOF
+	}
+	return n, err
+}
+
+func TestDialogReadStreamConnDataWithEOF(t *testing.T) {
+	withCleanState(t, func() {
+		first := "SIP/2.0 200 OK\r\nContent-Length: 4\r\n\r\nbody"
+		second := "SIP/2.0 100 Trying\r\nContent-Length: 0\r\n\r\n"
+		for _, tc := range []struct {
+			name   string
+			prefix string
+			data   string
+			want   []string
+		}{
+			{name: "complete", data: first, want: []string{first}},
+			{name: "buffered-prefix", prefix: first[:20], data: first[20:], want: []string{first}},
+			{name: "bundled", data: first + second, want: []string{first, second}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dlg := &SIPExerDialog{RecvRest: tc.prefix}
+				reader := eofDataReader{strings.NewReader(tc.data)}
+				for _, want := range tc.want {
+					if ret := SIPExerDialogReadStreamConn(dlg, reader, SIPExerErrTCPRead); ret != SIPExerRetOK {
+						t.Fatalf("complete response discarded: %d", ret)
+					}
+					if got := string(dlg.RecvBuf[:dlg.RecvN]); got != want {
+						t.Fatalf("got %q, want %q", got, want)
+					}
+				}
+				if ret := SIPExerDialogReadStreamConn(dlg, reader, SIPExerErrTCPRead); ret != SIPExerErrTCPRead {
+					t.Fatalf("expected error after buffered messages exhausted, got %d", ret)
+				}
+			})
+		}
+		t.Run("incomplete", func(t *testing.T) {
+			data := first[:len(first)-1]
+			dlg := &SIPExerDialog{}
+			if ret := SIPExerDialogReadStreamConn(dlg, eofDataReader{strings.NewReader(data)}, SIPExerErrTCPRead); ret != SIPExerErrTCPRead {
+				t.Fatalf("expected error for truncated response, got %d", ret)
+			}
+			if dlg.RecvRest != data {
+				t.Fatalf("final bytes were lost: %q", dlg.RecvRest)
+			}
+		})
+	})
+}
+
 func TestDialogReadStreamConnRejectsHugeContentLength(t *testing.T) {
 	withCleanState(t, func() {
 		msg := "SIP/2.0 200 OK\r\nVia: SIP/2.0/TCP host;branch=z9hG4bK1\r\nFrom: <sip:a@example.com>;tag=1\r\nTo: <sip:b@example.com>;tag=2\r\nCall-ID: c1\r\nCSeq: 1 OPTIONS\r\nContent-Length: 9223372036854775807\r\n\r\nbody"
