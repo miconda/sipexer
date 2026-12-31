@@ -280,6 +280,9 @@ func SIPExerSharedUDPGet(afProto string, srcAddr *net.UDPAddr) (*SIPExerSharedUD
 			}
 			conn, err := net.ListenUDP(afProto, lAddr)
 			if err != nil {
+				for _, su := range pool {
+					su.Conn.Close()
+				}
 				sharedUDPMu.Unlock()
 				return nil, err
 			}
@@ -287,11 +290,14 @@ func SIPExerSharedUDPGet(afProto string, srcAddr *net.UDPAddr) (*SIPExerSharedUD
 			conn.SetReadBuffer(8 << 20)
 			conn.SetWriteBuffer(8 << 20)
 			su := &SIPExerSharedUDP{Conn: conn, dialogs: map[string]chan SIPExerSharedPacket{}}
-			go su.readLoop()
 			pool = append(pool, su)
 			SIPExerPrintf(SIPExerLogInfo, "udp-sockets: shared socket %d on %s\n", i, conn.LocalAddr().String())
 		}
 		sharedUDPPools[key] = pool
+		// Start readers only after every socket has opened successfully.
+		for _, su := range pool {
+			go su.readLoop()
+		}
 	}
 	sharedUDPMu.Unlock()
 	n := atomic.AddUint64(&sharedUDPNext, 1)
